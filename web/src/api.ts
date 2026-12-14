@@ -197,6 +197,7 @@ export const api = {
   me: () => apiFetch<Me>("/me"),
   setCity: (city: string | null) => apiFetch<{ city: string | null }>("/me/city", { method: "POST", body: { city } }),
   consent: () => apiFetch<{ ok: true }>("/me/consent", { method: "POST" }),
+  deleteMe: () => apiFetch<{ ok: true; files: number }>("/me/delete", { method: "POST", body: { confirm: "刪除" } }),
   viewingChecklist: () => apiFetch<ViewingChecklist>("/viewing/checklist"),
   submitViewing: (body: { label?: string; city: string | null; housingType: string; answers: Record<string, ViewingAnswer> }) =>
     apiFetch<ViewingResult>("/viewing", { method: "POST", body }),

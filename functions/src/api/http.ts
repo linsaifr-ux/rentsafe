@@ -10,6 +10,8 @@ import type { DownloadTokenRepo, EvidenceRepo } from "../evidence/repo.js";
 import type { BlobStore } from "../evidence/store.js";
 import type { CaseRepo } from "../cases/repo.js";
 import type { QaLog } from "../ai/qaLog.js";
+import type { UserEraser } from "../account/erase.js";
+import type { LineMessage } from "../line/types.js";
 
 export interface ApiRequest {
   method: string;
@@ -38,6 +40,8 @@ export interface ApiDeps {
   evidence?: { repo: EvidenceRepo; store: BlobStore; tokens: DownloadTokenRepo; now?: () => Date };
   /** 急救包與案件摘要；qa 用來讀問答紀錄（摘要的條文與時間軸） */
   cases?: { repo: CaseRepo; tokens: DownloadTokenRepo; qa?: QaLog; now?: () => Date };
+  /** 刪除我的資料；push 用來送確認卡（失敗不影響刪除結果） */
+  account?: { eraser: UserEraser; push?: (uid: string, messages: LineMessage[]) => Promise<void> };
   log?: (msg: string, data?: unknown) => void;
 }
 

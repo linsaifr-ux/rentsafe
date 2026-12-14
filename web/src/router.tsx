@@ -35,6 +35,6 @@ export const ROUTES: Record<string, ComponentType<PageProps>> = {
 export function resolvePath(pathname: string, search = ""): string {
   const state = new URLSearchParams(search).get("liff.state");
   const raw = state ? state.split("?")[0] ?? "/" : pathname;
-  const p = raw.replace(/\/+$/, "") || "/";
-  return p in ROUTES ? p : "/";
+  const p = raw.replace(/\/+$/, "").replace(/\/index\.html$/, "") || "/";
+  return p; // 不在 ROUTES 裡的路徑由 App 顯示「找不到這個頁面」
 }

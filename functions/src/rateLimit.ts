@@ -5,6 +5,12 @@ export interface RateLimiter {
   hit(key: string, limit: number, windowMs: number): Promise<boolean>;
 }
 
+/**
+ * 以使用者為單位的限流 key 前綴（key 一律是 `${bucket}/${uid}`）。
+ * 「刪除我的資料」靠這份清單刪掉計數；新增限流時要加進來（測試會檢查）。
+ */
+export const USER_LIMIT_BUCKETS = ["api", "apiFile", "qa", "evidence", "evidenceExport", "lease", "caseExport"] as const;
+
 export const MINUTE = 60_000;
 /** 以台灣時間（UTC+8）切日 */
 export const DAY = 86_400_000;

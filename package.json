@@ -19,7 +19,8 @@
     "deploy": "npm run build && firebase deploy",
     "kb:ingest": "npm run kb:ingest -w functions --",
     "kb:fetch": "npm run kb:fetch -w functions",
-    "eval": "tsx eval/run-eval.ts"
+    "eval": "tsx eval/run-eval.ts",
+    "test:emulator": "firebase emulators:exec --only firestore,storage --project demo-rentsafe \"npx vitest run --root functions test/erase.emulator.test.ts\""
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -426,6 +426,12 @@ LIFF 拍照或選 1–6 張租約照片（或 1 個 PDF），手機端先壓縮
 - 每則法律回答下方固定顯示：「本服務提供法律資訊，不是法律意見；個案請洽法扶專線或律師。」
 - 第一次使用 LIFF 須同意隱私權政策（`Privacy.tsx`），記錄 `consentAt`。內容：蒐集項目、用途、交給 Gemini 處理、保存期間、刪除方式。
 - 「刪除我的資料」：刪除 `users/{uid}` 底下所有子集合與 Storage 檔案，回覆確認卡片。
+  - 實作（Phase 8）：`POST /api/me/delete`（body 須帶 `confirm: "刪除"`），依序刪 Storage `users/{uid}/`、`evidenceExports`／`caseExports` 裡這個人的下載連結、`rateLimits` 裡這個人的計數（文件 id 前綴 `{bucket}_{uid}_`，bucket 清單在 `rateLimit.ts` 的 `USER_LIMIT_BUCKETS`）、最後 `recursiveDelete(users/{uid})`；完成後推播確認卡（推播失敗不影響結果）。
+  - 前端：設定頁輸入「刪除」才可送出，刪完顯示完成畫面。之後再開 LIFF 會重新建立使用者並要求同意隱私權政策。
+  - 封鎖官方帳號只標記停用，不自動刪除（隱私權政策已說明）。
+  - 驗收：`npm run test:emulator` 在 Emulator 灌兩個使用者的完整資料，刪除其一後掃描整個 Firestore 與 Storage 無殘留、另一人不受影響。
+- 首次同意：`consentAt` 為空時，除了 `/privacy` 以外的 LIFF 頁面都先顯示同意畫面（重點摘要＋完整政策連結＋「我同意，開始使用」）。
+- 錯誤處理：未知網址顯示「找不到這個頁面」；頁面元件出錯由 ErrorBoundary 顯示「畫面出了點問題」與重新載入；開啟失敗（非 401）可重新載入。
 - 原始租約影像分析完即刪；存證廊檔案保留到使用者刪除。
 - Gemini 使用付費方案的 API（資料不用於訓練），在隱私權政策說明。
 - Webhook 必須驗證 `x-line-signature`；所有金鑰放 Secret Manager；不進 Git。
@@ -512,3 +518,4 @@ LIFF 拍照或選 1–6 張租約照片（或 1 個 PDF），手機端先壓縮
 - 2026-11-15｜Phase 7｜程式完成並部署（functions、Hosting），自動測試通過（後端 233、前端 40），**待手機實機驗收**：火災情境從頭走到摘要不卡關｜`kb/emergency-flows.yaml` 五個情境四段清單（`reviewed: false`，待法律背景成員核對）、案件勾選與資料、選證據、相關條文（知識庫原文）、問這一步（liff.sendMessages，需開 chat_message.write）、案件摘要頁＋可複製文字＋PDF（純規則，不呼叫模型）
 - 2026-11-15｜Phase 3 修正｜緊急偵測：「前陣子／昨天…發生火災」又在問規定時（即使有「現在不能住」）改交一般問答；「火災了」不再一律視為緊急；「剛剛又冒煙」等明確正在發生仍為緊急
 - 2026-11-16｜Phase 7｜**已驗收**：手機實機確認火災情境從頭走到摘要不卡關（勾選步驟、案件資料、選證據、問這一步、複製文字、下載 PDF）
+- 2026-11-16｜Phase 8｜程式完成，自動測試通過（後端 244、前端 46），Emulator 驗收「刪除後 Firestore 與 Storage 無殘留」通過；已部署（functions、Hosting），**待手機實機確認**｜刪除我的資料（含下載連結與限流計數）＋推播確認卡、正式隱私權政策（待法律背景成員審閱）、首次同意畫面、找不到頁面／錯誤畫面

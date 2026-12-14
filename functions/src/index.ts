@@ -30,13 +30,14 @@ import { firestoreDownloadTokenRepo, firestoreEvidenceRepo } from "./evidence/re
 import { saveFromLine, setCategoryFromLine } from "./evidence/save.js";
 import { firebaseBlobStore } from "./evidence/store.js";
 import { firestoreCaseRepo } from "./cases/repo.js";
+import { firebaseUserEraser } from "./account/erase.js";
 
 initializeApp();
 setGlobalOptions({ region: REGION, maxInstances: 10 });
 
 /** LIFF 呼叫的 HTTPS API（Hosting 將 /api/** 轉到這裡） */
 // 租約健檢要讀照片：Gemini 金鑰、較長逾時、較大記憶體（照片只在記憶體，不落地）
-export const api = onRequest({ cors: false, secrets: [GEMINI_API_KEY], timeoutSeconds: 120, memory: "1GiB" }, async (req, res) => {
+export const api = onRequest({ cors: false, secrets: [GEMINI_API_KEY, LINE_CHANNEL_ACCESS_TOKEN], timeoutSeconds: 120, memory: "1GiB" }, async (req, res) => {
   const db = getFirestore();
   try {
     const out = await handleApi(
@@ -50,6 +51,10 @@ export const api = onRequest({ cors: false, secrets: [GEMINI_API_KEY], timeoutSe
         lease: { llm: geminiLlm(GEMINI_API_KEY.value(), MODELS.vision), repo: firestoreLeaseCheckRepo(db) },
         evidence: { repo: firestoreEvidenceRepo(db), store: firebaseBlobStore(getStorage().bucket()), tokens: firestoreDownloadTokenRepo(db) },
         cases: { repo: firestoreCaseRepo(db), tokens: firestoreDownloadTokenRepo(db, "caseExports"), qa: firestoreQaLog(db) },
+        account: {
+          eraser: firebaseUserEraser(db, getStorage().bucket()),
+          push: (uid, messages) => createLineClient(LINE_CHANNEL_ACCESS_TOKEN.value()).push(uid, messages),
+        },
         log: (msg, data) => logger.error(msg, data),
       },
     );
