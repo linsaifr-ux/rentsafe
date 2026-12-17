@@ -2,11 +2,11 @@
  * F5 法條問答主流程（SPEC 5.1）：
  * safety → classify → retrieve → generate → citeCheck（失敗嚴格重試 1 次，仍失敗則降級）→ referral
  */
-import { RATE_LIMITS } from "../config.js";
+import { QA, RATE_LIMITS } from "../config.js";
 import { DAY, type RateLimiter } from "../rateLimit.js";
 import type { UserDoc } from "../users.js";
 import { citeCheck, stripUnverified, type CiteCheckResult, type CiteError } from "./citeCheck.js";
-import { classify, CLASSIFY_PROMPT_VERSION } from "./classify.js";
+import { classify, CLASSIFY_PROMPT_VERSION, type PreviousTurn } from "./classify.js";
 import type { Embedder } from "./embed.js";
 import { ANSWER_PROMPT_VERSION, generateAnswer, generateAnswerStrict } from "./generate.js";
 import type { Llm } from "./llm.js";
@@ -64,6 +64,23 @@ export interface QaTrace {
   firstPassNotRetrieved: number;
 }
 
+/**
+ * 最新一筆問答若是系統反問、且在時限內，就回傳原本的問題與反問內容（SPEC 5.1 反問後的接續）。
+ * 中間有其他問答、超過時限、或讀取失敗都當成沒有。
+ */
+async function pendingClarification(uid: string, qaLog: QaLog | undefined, nowMs: number): Promise<PreviousTurn | null> {
+  if (!qaLog?.recent) return null;
+  const [last] = await qaLog.recent(uid, 1).catch(() => []);
+  if (!last || last.outcome !== "clarify" || !last.answer) return null;
+  if (nowMs - last.createdAt.getTime() > QA.followUpWindowMinutes * 60_000) return null;
+  return { question: last.question, clarification: last.answer };
+}
+
+/** 合併後的問題：給檢索、生成、轉介判斷與問答紀錄使用 */
+export function mergeFollowUp(previous: PreviousTurn, reply: string): string {
+  return `${previous.question}（補充：${reply}）`;
+}
+
 function describeError(e: CiteError): string {
   switch (e.type) {
     case "not_retrieved":
@@ -83,12 +100,17 @@ export async function answerQuestion(
 ): Promise<{ result: QaResult; trace: QaTrace | null }> {
   const now = deps.now ?? Date.now;
   const started = now();
-  const question = input.text.trim();
+  const text = input.text.trim();
+  // 這一則若是對反問的回答，classify 之後會換成合併後的問題
+  let question = text;
+  let followUp = false;
   const log = async (rec: Omit<Parameters<QaLog["add"]>[1], "question" | "latencyMs" | "promptVersion">) =>
-    deps.qaLog?.add(input.uid, { question, latencyMs: now() - started, promptVersion: PROMPT_VERSION, ...rec }).catch(() => undefined);
+    deps.qaLog
+      ?.add(input.uid, { question, latencyMs: now() - started, promptVersion: PROMPT_VERSION, ...(followUp ? { followUp: true } : {}), ...rec })
+      .catch(() => undefined);
 
-  // 1. 緊急狀況：不受限流影響，也不呼叫模型
-  const safety = detectEmergency(question);
+  // 1. 緊急狀況：不受限流影響，也不呼叫模型（只看這一則新訊息）
+  const safety = detectEmergency(text);
   if (safety.emergency && safety.kind) {
     await log({ outcome: "emergency", answer: null, citations: [], referred: true, scenario: null, citeCheck: null });
     return { result: { kind: "emergency", emergencyKind: safety.kind }, trace: null };
@@ -103,7 +125,12 @@ export async function answerQuestion(
   }
 
   // 3. 分類
-  const cls = await classify(deps.llm, question, input.user.city);
+  const previous = await pendingClarification(input.uid, deps.qaLog, started);
+  const cls = await classify(deps.llm, text, input.user.city, previous);
+  if (previous && cls.continuesPrevious) {
+    question = mergeFollowUp(previous, text);
+    followUp = true;
+  }
   // 問勝敗或求償金額時不反問，直接回答一般規定並轉介（SPEC 開頭「個案判斷一律改為轉介」）
   if (cls.needsClarification && !cls.asksOutcome) {
     const askCity = /縣市|哪個城市|哪裡租|住在哪/.test(cls.needsClarification);

@@ -110,6 +110,12 @@ export const RATE_LIMITS = {
   qaGlobalPerDay: 1000,
 } as const;
 
+/** 法條問答（SPEC 5.1） */
+export const QA = {
+  /** 系統反問後，幾分鐘內的下一則訊息視為對反問的回答 */
+  followUpWindowMinutes: 10,
+} as const;
+
 /** 問法條時聊天室「輸入中」動畫秒數（LINE 規定 5–60 且為 5 的倍數；回覆送出後動畫會自動消失） */
 export const LINE_LOADING_SECONDS = 60;
 

@@ -11,6 +11,8 @@ export interface QaRecord {
   promptVersion: string;
   scenario: string | null;
   citeCheck: { firstPassOk: boolean; retried: boolean; finalOk: boolean; degraded: boolean } | null;
+  /** 這一筆是接在系統反問之後的回答（SPEC 5.1）；question 為合併後的內容 */
+  followUp?: boolean;
 }
 
 export interface QaLog {

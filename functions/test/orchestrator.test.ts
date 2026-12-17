@@ -31,7 +31,7 @@ async function memoryIndex(embedder: Embedder): Promise<KbIndex> {
 
 const user: UserDoc = { displayName: "小明", city: "臺北市", landlordType: "unknown", active: true, consentAt: null };
 
-const CLS_REPAIR = { scenario: "no_repair", city: null, landlordType: "individual", needsClarification: null, asksOutcome: false };
+const CLS_REPAIR = { scenario: "no_repair", city: null, landlordType: "individual", needsClarification: null, asksOutcome: false, continuesPrevious: false };
 
 const GOOD_ANSWER = {
   summary: "租屋的修繕原則上由房東負責（民法第 429 條）。你可以先定一個合理期限請房東修。",
@@ -75,7 +75,7 @@ describe("answerQuestion", () => {
     // 情境必帶條文有送進 prompt
     expect(calls[1]?.user).toContain('articleNo="430"');
     expect(calls[1]?.user).toContain('articleNo="423"');
-    expect(d.logs[0]).toMatchObject({ outcome: "answer", promptVersion: "classify.v1+answer.v1", referred: false });
+    expect(d.logs[0]).toMatchObject({ outcome: "answer", promptVersion: "classify.v2+answer.v1", referred: false });
   });
 
   it("引用錯誤 → 嚴格重試後通過", async () => {
@@ -120,6 +120,94 @@ describe("answerQuestion", () => {
     expect(result).toEqual({ kind: "clarify", question: "你租屋在哪個縣市？", askCity: true });
     const msg = answerMessages(result, "L")[0]!;
     expect((msg.quickReply as { items: unknown[] }).items).toHaveLength(7);
+  });
+
+  describe("反問後的接續（SPEC 5.1）", () => {
+    const T0 = Date.parse("2026-12-17T10:00:00+08:00");
+    /** 有 recent() 的記憶體問答紀錄；createdAt 用假時鐘 */
+    function logWith(clock: { t: number }) {
+      const rows: Array<QaRecord & { createdAt: Date }> = [];
+      const qaLog: QaLog = {
+        add: async (_uid, rec) => void rows.unshift({ ...rec, createdAt: new Date(clock.t) }),
+        recent: async (_uid, n) => rows.slice(0, n),
+      };
+      return { qaLog, rows };
+    }
+    const CLS_ASK_PURPOSE = { ...CLS_REPAIR, scenario: "other", needsClarification: "請問您聯絡房東是為了什麼事呢？" };
+
+    it("房東不回訊息 → 反問 → 回答漏水：合併成一題回答，不再反問", async () => {
+      const clock = { t: T0 };
+      const { qaLog, rows } = logWith(clock);
+      const { llm, calls } = scriptedLlm([
+        CLS_ASK_PURPOSE,
+        // 模型就算還想問「通知房東了嗎」，接續時也會被忽略
+        { ...CLS_REPAIR, scenario: "leak", continuesPrevious: true, needsClarification: "請問您已經通知房東修繕了嗎？" },
+        GOOD_ANSWER,
+      ]);
+      const d = deps(llm, { qaLog, now: () => clock.t });
+
+      const first = await answerQuestion({ uid: "U1", text: "最近房東都不回訊息", user }, d);
+      expect(first.result).toEqual({ kind: "clarify", question: "請問您聯絡房東是為了什麼事呢？", askCity: false });
+
+      clock.t = T0 + 3 * 60_000;
+      const second = await answerQuestion({ uid: "U1", text: "洗手台會漏水", user }, d);
+      expect(second.result.kind).toBe("answer");
+      // classify 看得到上一輪對話
+      expect(calls[1]?.user).toContain("使用者原本的問題：最近房東都不回訊息");
+      expect(calls[1]?.user).toContain("系統反問：請問您聯絡房東是為了什麼事呢？");
+      expect(calls[1]?.user).toContain("使用者這次的訊息：\n洗手台會漏水");
+      // 生成拿到合併後的問題
+      expect(calls[2]?.user).toContain("最近房東都不回訊息（補充：洗手台會漏水）");
+      expect(rows[0]).toMatchObject({ outcome: "answer", followUp: true, question: "最近房東都不回訊息（補充：洗手台會漏水）" });
+    });
+
+    it("使用者改問別的事：不合併", async () => {
+      const clock = { t: T0 };
+      const { qaLog, rows } = logWith(clock);
+      const { llm, calls } = scriptedLlm([CLS_ASK_PURPOSE, CLS_REPAIR, GOOD_ANSWER]);
+      const d = deps(llm, { qaLog, now: () => clock.t });
+      await answerQuestion({ uid: "U1", text: "最近房東都不回訊息", user }, d);
+      clock.t = T0 + 60_000;
+      await answerQuestion({ uid: "U1", text: "冷氣壞了房東不修", user }, d);
+      expect(calls[2]?.user).not.toContain("補充");
+      expect(rows[0]).toMatchObject({ outcome: "answer", question: "冷氣壞了房東不修" });
+      expect(rows[0]?.followUp).toBeUndefined();
+    });
+
+    it("超過 10 分鐘：不帶上一輪對話", async () => {
+      const clock = { t: T0 };
+      const { qaLog } = logWith(clock);
+      const { llm, calls } = scriptedLlm([CLS_ASK_PURPOSE, { ...CLS_REPAIR, continuesPrevious: true }, GOOD_ANSWER]);
+      const d = deps(llm, { qaLog, now: () => clock.t });
+      await answerQuestion({ uid: "U1", text: "最近房東都不回訊息", user }, d);
+      clock.t = T0 + 11 * 60_000;
+      await answerQuestion({ uid: "U1", text: "洗手台會漏水", user }, d);
+      expect(calls[1]?.user).not.toContain("上一輪對話");
+      // 模型誤回 continuesPrevious 也不會合併
+      expect(calls[2]?.user).not.toContain("補充");
+    });
+
+    it("上一筆不是反問：不帶上一輪對話", async () => {
+      const clock = { t: T0 };
+      const { qaLog } = logWith(clock);
+      const { llm, calls } = scriptedLlm([CLS_REPAIR, GOOD_ANSWER, CLS_REPAIR, GOOD_ANSWER]);
+      const d = deps(llm, { qaLog, now: () => clock.t });
+      await answerQuestion({ uid: "U1", text: "冷氣壞了房東不修", user }, d);
+      clock.t = T0 + 60_000;
+      await answerQuestion({ uid: "U1", text: "那熱水器呢", user }, d);
+      expect(calls[2]?.user).not.toContain("上一輪對話");
+    });
+
+    it("緊急偵測只看新訊息，接續中也照樣觸發", async () => {
+      const clock = { t: T0 };
+      const { qaLog } = logWith(clock);
+      const { llm, calls } = scriptedLlm([CLS_ASK_PURPOSE]);
+      const d = deps(llm, { qaLog, now: () => clock.t });
+      await answerQuestion({ uid: "U1", text: "最近房東都不回訊息", user }, d);
+      const { result } = await answerQuestion({ uid: "U1", text: "救命房間都是煙", user }, d);
+      expect(result).toEqual({ kind: "emergency", emergencyKind: "fire" });
+      expect(calls).toHaveLength(1);
+    });
   });
 
   it("問求償金額時即使模型想反問，也直接回答並轉介", async () => {
